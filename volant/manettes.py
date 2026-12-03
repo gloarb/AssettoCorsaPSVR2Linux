@@ -60,3 +60,52 @@ def texte(mains, S, correction=None):
             out += ABSENTE % i; continue
         out += "%d 1 %.4f %.4f %.4f %.5f %.5f %.5f %.5f %.2f\n" % (i, *pos, *q, 0.0)
     return out
+
+
+class Tenue:
+    """When in doubt, the hand stays on the wheel. A hand seen on the rim is remembered; if tracking loses it, or sees it
+    elsewhere for a short moment (false detection), its last pose on the rim keeps being reported, rotated with the wheel.
+    It is released only when it has been seen away from the rim consistently for DOUTE_S."""
+    LOIN_M, DOUTE_S, SAUT_M, TUBE_M = 0.12, 1.0, 0.05, 0.015
+
+    def __init__(self):
+        self._m = {}          # name -> dict(points, angle, loin, vu, p)
+
+    @classmethod
+    def distance_jante(cls, paume, volant):
+        """Distance from the palm to the centre line of the rim of the real wheel."""
+        c, axe = np.asarray(volant["centre"], float), np.asarray(volant["axe"], float)
+        q = np.asarray(paume, float) - c; h = float(q @ axe)
+        return float(np.hypot(np.linalg.norm(q - h * axe) - (volant["rayon"] - cls.TUBE_M), h))
+
+    @staticmethod
+    def _tourne(points, volant, angle_rad):
+        c, k = np.asarray(volant["centre"], float), np.asarray(volant["axe"], float)
+        q = np.asarray(points, float) - c; co, si = np.cos(angle_rad), np.sin(angle_rad)
+        return (c + q * co + np.cross(k, q) * si + np.outer(q @ k, k) * (1 - co)).tolist()
+
+    def passe(self, mains, volant, angle_deg, t):
+        """mains: dict name -> 26 joints (room frame). Returns the dict of hands to present to the game."""
+        if volant is None:
+            self._m.clear(); return dict(mains or {})
+        out = {}
+        for nom in NOMS:
+            j, d = (mains or {}).get(nom), self._m.get(nom)
+            if j and len(j) >= 26 and self.distance_jante(j[PAUME], volant) <= self.LOIN_M:
+                self._m[nom] = dict(points=j, angle=angle_deg, loin=0.0, vu=None, p=None); out[nom] = j
+                continue
+            if j and len(j) >= 26 and d is not None:        # seen elsewhere: do we believe it?
+                p = np.asarray(j[PAUME], float)
+                saute = d["p"] is not None and np.linalg.norm(p - d["p"]) > self.SAUT_M
+                d["loin"] = 0.0 if saute else d["loin"] + (t - d["vu"] if d["vu"] is not None else 0.0)
+                d["vu"], d["p"] = t, p
+                if d["loin"] >= self.DOUTE_S:
+                    del self._m[nom]; d = None
+            elif d is not None:
+                d["vu"], d["p"] = None, None                 # a frame without the hand does not count as "seen away"
+            if d is not None:
+                a = 0.0 if angle_deg is None or d["angle"] is None else np.radians(angle_deg - d["angle"]) * volant.get("sens", 1.0)
+                out[nom] = self._tourne(d["points"], volant, a)
+            elif j and len(j) >= 26:
+                out[nom] = j
+        return out

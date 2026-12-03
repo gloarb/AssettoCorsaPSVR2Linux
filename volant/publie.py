@@ -213,6 +213,7 @@ def main():
     hist, mains, t_mains, vu_mains, filtre = Historique(), {}, None, 0.0, FiltreMains()
     stat = dict(debut=time.monotonic(), images=0, gauche_vue=0, gauche_gardee=0, droite_vue=0, droite_gardee=0)
     retard = float((_charge(FICHIER_RETARD) or {}).get("retard_s", RETARD_S)) + RETARD_MERCURY_S
+    tenue = mn.Tenue()
     pilote, S_brut, correction = reglages.charge()["mains_pilote"], None, None      # driver's hands: controller poses for SteamVR
     while time.monotonic() - t0 < duree:
         maintenant = time.monotonic(); T = s.pose()
@@ -249,7 +250,9 @@ def main():
                     S_brut = origine._np(z[1] if isinstance(z, tuple) else z)
                 if n % 120 == 0:
                     correction = _charge(mn.CORRECTION)
-                ecrit_texte(mn.FICHIER, mn.texte(mains, S_brut, correction))
+                # when in doubt, the driver's hands stay where they were holding the wheel
+                sur_volant = tenue.passe(mains, etat["volant"] if etat["ctrl"].etat is not False else None, s.angle(), maintenant)
+                ecrit_texte(mn.FICHIER, mn.texte(sur_volant, S_brut, correction))
             except Exception as ex:
                 if n % 1200 == 0:
                     print("controllers error:", type(ex).__name__, ex, flush=True)

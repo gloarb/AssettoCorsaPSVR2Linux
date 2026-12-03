@@ -613,9 +613,12 @@ Not validated in the headset at the time of writing:
 
 - the fix of 4.9 (transform usable for drawing after 3 samples) and the final release rule (1.0 s, jump filter, hands
   held without a reliable position);
-- whether the game's own driver hands (driven by the virtual controllers, a separate path from the skeleton gluing)
-  need the same "when in doubt, stay on the rim" rule: the skeletons and markers are now hidden by default
-  (`actif = false`, `reperes = false`; switch them on in the app window), so the driver hands are what the player sees;
+- the same rule applied to the game's own driver hands. The player asked to see only the driver's hands, placed on
+  his own hands, so the skeletons and markers are hidden by default (`actif = false`, `reperes = false`; switch them
+  on in the app window). The virtual-controller path now goes through `volant.manettes.Tenue`: a hand seen within
+  12 cm of the real rim is remembered; if tracking loses it, or sees it elsewhere without that lasting 1 s in a row
+  (a jump of more than 5 cm between two frames resets the count), the controller keeps its last pose on the rim,
+  rotated about the real wheel axis by the change of steering angle. Covered by 4 unit tests; not yet tried in a race;
 - seeds at midday with a saturated window behind the wheel;
 - the direction in which a held hand turns with the wheel (positive steering assumed clockwise) was never checked on
   its own;

@@ -89,3 +89,41 @@ def test_reglage_retrouve_la_correction_a_partir_de_releves_du_jeu():
     c = rp.calcule(releves)["droite"]
     assert np.allclose(c["R"], Rd, atol=1e-6) and np.allclose(c["t"], td, atol=1e-6)
     assert c["dispersion_os_cm"] < 0.01 and c["reste_cm"] < 0.01
+
+
+def _volant_et_main():
+    from volant.manettes import Tenue
+    v = dict(centre=[0.0, 1.0, -0.4], axe=[0.0, 0.0, 1.0], midi=[0.0, 1.0, 0.0], rayon=0.14)
+    sur = [[-0.125 + 0.001 * i, 1.0, -0.4] for i in range(26)]            # palm at 9 o'clock on the rim
+    loin = [[-0.125 + 0.001 * i, 1.0, -0.1] for i in range(26)]           # 30 cm in front of the wheel
+    return Tenue(), v, sur, loin
+
+
+def test_main_perdue_reste_sur_la_jante_et_tourne_avec_le_volant():
+    t, v, sur, _ = _volant_et_main()
+    assert t.passe({"gauche": sur}, v, 0.0, 0.0)["gauche"] == sur
+    out = t.passe({}, v, 90.0, 5.0)["gauche"]                             # lost for 5 s, wheel turned a quarter turn
+    assert np.allclose(out[0], [0.0, 1.0 - 0.125, -0.4], atol=1e-6)       # 9 o'clock -> 6 o'clock around the axis
+
+
+def test_main_vue_loin_un_instant_reste_sur_la_jante_puis_est_liberee():
+    t, v, sur, loin = _volant_et_main()
+    t.passe({"gauche": sur}, v, 0.0, 0.0)
+    assert t.passe({"gauche": loin}, v, 0.0, 0.1)["gauche"] == sur
+    assert t.passe({"gauche": loin}, v, 0.0, 0.6)["gauche"] == sur
+    assert t.passe({"gauche": loin}, v, 0.0, 1.2)["gauche"] == loin       # seen away for more than a second in a row
+
+
+def test_fausse_detection_qui_saute_ne_libere_jamais_la_main():
+    t, v, sur, loin = _volant_et_main()
+    t.passe({"gauche": sur}, v, 0.0, 0.0)
+    autre = [[p[0] + 0.3, p[1], p[2]] for p in loin]
+    for k in range(40):                                                   # 4 s of detections jumping by 30 cm
+        out = t.passe({"gauche": loin if k % 2 else autre}, v, 0.0, 0.1 * (k + 1))
+    assert out["gauche"] == sur
+
+
+def test_main_jamais_vue_sur_la_jante_est_donnee_telle_quelle():
+    t, v, _, loin = _volant_et_main()
+    assert t.passe({"droite": loin}, v, 0.0, 0.0)["droite"] == loin
+    assert t.passe({}, v, 0.0, 0.1) == {}
