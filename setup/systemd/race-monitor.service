@@ -1,0 +1,7 @@
+[Unit]
+Description=Measurements during Assetto Corsa races (GPU, CPU, SteamVR)
+[Service]
+ExecStart=%h/vr/race_monitor.py
+Restart=on-failure
+[Install]
+WantedBy=default.target

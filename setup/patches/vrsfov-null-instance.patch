@@ -1,0 +1,17 @@
+--- src/vulkan/vk_layer.cpp.orig
++++ src/vulkan/vk_layer.cpp
+@@ -238,7 +238,13 @@
+   if (strcmp(name, "vkCreateInstance") == 0) {
+     return reinterpret_cast<PFN_vkVoidFunction>(vrsfov_vkCreateInstance);
+   }
+-  if (instance == VK_NULL_HANDLE) return nullptr;
++  if (instance == VK_NULL_HANDLE) {
++    // Local fix: a layer placed above this one (SteamVRLinuxFixes inside the Steam container)
++    // asks for vkCreateDevice with a null instance; answering NULL makes it call a null
++    // pointer (crash 0xc0000005 in vkCreateDevice).
++    if (PFN_vkVoidFunction h = lookup(kInstanceHooks, kInstanceHookCount, name)) return h;
++    return g_lastNextGipa ? g_lastNextGipa(instance, name) : nullptr;
++  }
+ 
+   InstanceData* data = findInstance(instance);
+   if (!data) {

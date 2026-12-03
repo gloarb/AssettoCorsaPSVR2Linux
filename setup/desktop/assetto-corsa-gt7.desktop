@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Assetto Corsa GT7
+Comment=90 Hz, GT7-style image (resolution 130 %)
+Exec=ptyxis --new-window --title "Assetto Corsa GT7" -- bash @HOME@/vr/play-ac-vr.sh gt7-90hz
+Icon=steam_icon_244210
+Terminal=false
+Categories=Game;

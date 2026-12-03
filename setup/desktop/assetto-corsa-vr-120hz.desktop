@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Assetto Corsa VR 120Hz
+Comment=120 Hz, sharp and smooth (resolution 109 %)
+Exec=ptyxis --new-window --title "Assetto Corsa VR 120Hz" -- bash @HOME@/vr/play-ac-vr.sh 120hz
+Icon=steam_icon_244210
+Terminal=false
+Categories=Game;

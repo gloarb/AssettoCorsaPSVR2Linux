@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Assetto Corsa Realistic 2
+Comment=90 Hz, TV camera look matched to real onboard footage
+Exec=ptyxis --new-window --title "Assetto Corsa Realistic 2" -- bash @HOME@/vr/play-ac-vr.sh tv2-90hz
+Icon=steam_icon_244210
+Terminal=false
+Categories=Game;

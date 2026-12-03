@@ -1,0 +1,10 @@
+name=TV_CAM_V2
+photo=0.78
+saturation=0.78
+sky=0.5
+sky_level=2.0
+brightness=1.0
+contrast=1.05
+temperature=1.03
+pedestal=0.008
+vr_exposure=pure.script.tools.handleExposure(2, { method = 5, target = 3.6, mix = 0.15, fixedexposure = 0.20, superexposure = 0.35, fixedmixmulti = 1.0 })

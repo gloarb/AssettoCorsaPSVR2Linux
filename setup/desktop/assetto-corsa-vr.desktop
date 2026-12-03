@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Assetto Corsa VR
+Comment=PS VR2 headset, SteamVR, audio, then Content Manager (keeps the current profile)
+Exec=ptyxis --new-window --title "Assetto Corsa VR" -- bash @HOME@/vr/play-ac-vr.sh
+Icon=steam_icon_244210
+Terminal=false
+Categories=Game;

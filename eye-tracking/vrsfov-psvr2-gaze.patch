@@ -1,0 +1,153 @@
+diff --git a/src/common/openvr_gaze.cpp b/src/common/openvr_gaze.cpp
+index 9b6d745..cc7ecd0 100644
+--- a/src/common/openvr_gaze.cpp
++++ b/src/common/openvr_gaze.cpp
+@@ -257,6 +257,13 @@ bool openvrGazeRecommendedSize(uint32_t& width, uint32_t& height) {
+   return true;
+ }
+ 
++bool openvrGazeEyeProjection(int eye, float proj[4]) {
++  if (!g_available || !g_system) return false;
++  g_system->GetProjectionRaw(eye == 0 ? vr::Eye_Left : vr::Eye_Right, &proj[0], &proj[1], &proj[2],
++                             &proj[3]);
++  return proj[1] > proj[0] && proj[3] > proj[2];
++}
++
+ void openvrGazeShutdown() { resetClient(); }
+ 
+ }  // namespace vrsfov
+diff --git a/src/common/openvr_gaze.h b/src/common/openvr_gaze.h
+index 7f52180..1ce18be 100644
+--- a/src/common/openvr_gaze.h
++++ b/src/common/openvr_gaze.h
+@@ -30,6 +30,10 @@ bool openvrGazeRead(float& u0, float& v0, float& u1, float& v1);
+ // connected or the runtime returns no usable size.
+ bool openvrGazeRecommendedSize(uint32_t& width, uint32_t& height);
+ 
++// Raw projection tangents of one eye (left, right, top, bottom), for sources that
++// provide a gaze direction instead of a foveation centre (PS VR2).
++bool openvrGazeEyeProjection(int eye, float proj[4]);
++
+ // Tears down the publisher's own OpenVR client. Never called by the layer.
+ void openvrGazeShutdown();
+ 
+diff --git a/src/vulkan/vk_layer.cpp b/src/vulkan/vk_layer.cpp
+index 1d674b3..8acf657 100644
+--- a/src/vulkan/vk_layer.cpp
++++ b/src/vulkan/vk_layer.cpp
+@@ -238,7 +238,13 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vrsfov_vkGetInstanceProcAddr(VkInstance
+   if (strcmp(name, "vkCreateInstance") == 0) {
+     return reinterpret_cast<PFN_vkVoidFunction>(vrsfov_vkCreateInstance);
+   }
+-  if (instance == VK_NULL_HANDLE) return nullptr;
++  if (instance == VK_NULL_HANDLE) {
++    // Local fix: a layer sitting above this one (SteamVRLinuxFixes, inside the Steam Linux
++    // Runtime container) asks for vkCreateDevice with a null instance; answering NULL makes
++    // it call a null pointer (crash 0xc0000005 in vkCreateDevice).
++    if (PFN_vkVoidFunction h = lookup(kInstanceHooks, kInstanceHookCount, name)) return h;
++    return g_lastNextGipa ? g_lastNextGipa(instance, name) : nullptr;
++  }
+ 
+   InstanceData* data = findInstance(instance);
+   if (!data) {
+diff --git a/tools/gaze/main.cpp b/tools/gaze/main.cpp
+index e05d05d..5ab4d9f 100644
+--- a/tools/gaze/main.cpp
++++ b/tools/gaze/main.cpp
+@@ -31,6 +31,7 @@
+ 
+ #include "gaze/gaze_shm.h"
+ #include "common/openvr_gaze.h"
++#include "common/psvr2_gaze.h"
+ 
+ namespace {
+ 
+@@ -66,7 +67,7 @@ int main(int argc, char **argv) {
+ 
+   // The eye cameras run at 60 Hz and SteamVR asks the service for 60 Hz, so that
+   // is the whole budget: faster polling returns the same sample.
+-  constexpr int kSampleHz = 60;
++  constexpr int kSampleHz = 120;  // PS VR2 gaze stream rate
+ 
+   int fd = shm_open(vrsfov::kGazeShmName, O_CREAT | O_RDWR, 0600);
+   if (fd < 0) {
+@@ -97,6 +98,14 @@ int main(int argc, char **argv) {
+   int64_t lastStateLog = 0;
+   uint32_t recommendedW = 0, recommendedH = 0;
+ 
++  // PS VR2: SteamVR has no foveation centre, the driver's shared memory has the gaze.
++  vrsfov::Psvr2GazeShm psvr2;
++  vrsfov::Psvr2GazeHold psvr2Hold;
++  float projL[4] = {0, 0, 0, 0}, projR[4] = {0, 0, 0, 0};
++  bool haveProj = false, loggedPsvr2 = false;
++  int32_t psvr2Counter = 0;
++  int64_t psvr2CounterNs = 0;
++
+   // State transitions are always logged (they are rare and are the only way to
+   // tell from the journal whether the publisher is idle or connected).
+   fprintf(stderr, "vrsfov-gaze: idle until %s is fresh; sampling at %d Hz\n",
+@@ -146,6 +155,8 @@ int main(int argc, char **argv) {
+         recommendedW = recommendedH = 0;
+       }
+       fprintf(stderr, "vrsfov-gaze: connected: %s\n", report.c_str());
++      haveProj = vrsfov::openvrGazeEyeProjection(0, projL) && vrsfov::openvrGazeEyeProjection(1, projR);
++      loggedPsvr2 = false;
+     }
+ 
+     vrsfov::GazeShm v{};
+@@ -157,7 +168,54 @@ int main(int argc, char **argv) {
+     v.recommendedH = recommendedH;
+ 
+     float u0 = 0.f, v0 = 0.f, u1 = 0.f, v1 = 0.f;
+-    const bool ok = vrsfov::openvrGazeRead(u0, v0, u1, v1);
++    bool ok = vrsfov::openvrGazeRead(u0, v0, u1, v1);
++    if (!ok && haveProj) {
++      vrsfov::hmd2_gaze_status_t st;
++      int32_t counter = 0;
++      if (psvr2.read(st, counter)) {
++        if (counter != psvr2Counter) psvr2Counter = counter, psvr2CounterNs = now;
++        // the stream must be advancing: a frozen record means the headset or the driver is gone
++        if (now - psvr2CounterNs < 500LL * 1000 * 1000) {
++          const float ahead[3] = {0.f, 0.f, 1.f};
++          float centre[4] = {0.5f, 0.5f, 0.5f, 0.5f}, uv[4] = {0, 0, 0, 0}, out[4];
++          vrsfov::psvr2DirToUv(ahead, projL, centre[0], centre[1]);
++          vrsfov::psvr2DirToUv(ahead, projR, centre[2], centre[3]);
++          float dl[3], dr[3];
++          const bool seen = vrsfov::psvr2GazeDirs(st, dl, dr) &&
++                            vrsfov::psvr2DirToUv(dl, projL, uv[0], uv[1]) &&
++                            vrsfov::psvr2DirToUv(dr, projR, uv[2], uv[3]);
++          psvr2Hold.update(seen, uv, centre, now / 1000000, out);
++          static int nAll = 0, nSeen = 0;
++          static float su = 0, sv = 0, minU = 1, maxU = 0, minV = 1, maxV = 0;
++          static int64_t statNs = 0;
++          ++nAll;
++          if (seen) {
++            ++nSeen, su += uv[0], sv += uv[1];
++            minU = uv[0] < minU ? uv[0] : minU, maxU = uv[0] > maxU ? uv[0] : maxU;
++            minV = uv[1] < minV ? uv[1] : minV, maxV = uv[1] > maxV ? uv[1] : maxV;
++          }
++          if (now - statNs > 10LL * 1000 * 1000 * 1000) {
++            if (statNs && nSeen) {
++              fprintf(stderr,
++                      "vrsfov-gaze: PS VR2 10 s: eyes seen %d%%, left eye mean (%.3f, %.3f) straight ahead "
++                      "(%.3f, %.3f), u %.2f..%.2f v %.2f..%.2f\n",
++                      100 * nSeen / nAll, (double)(su / nSeen), (double)(sv / nSeen), (double)centre[0],
++                      (double)centre[1], (double)minU, (double)maxU, (double)minV, (double)maxV);
++            } else if (statNs) {
++              fprintf(stderr, "vrsfov-gaze: PS VR2 10 s: eyes not seen\n");
++            }
++            statNs = now, nAll = nSeen = 0, su = sv = 0, minU = minV = 1, maxU = maxV = 0;
++          }
++          u0 = out[0], v0 = out[1], u1 = out[2], v1 = out[3];
++          ok = true;
++          if (!loggedPsvr2) {
++            loggedPsvr2 = true;
++            fprintf(stderr, "vrsfov-gaze: PS VR2 gaze stream in use (%s)\n",
++                    seen ? "eyes tracked" : "eyes not seen yet, looking straight ahead");
++          }
++        }
++      }
++    }
+     v.valid = ok ? 1u : 0u;
+     v.everValid = (ok || lastValid) ? 1u : 0u;
+     if (ok) {

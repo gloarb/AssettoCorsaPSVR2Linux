@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Assetto Corsa Realistic 2 Rain
+Comment=90 Hz, TV camera look lightened for rain with opponents
+Exec=ptyxis --new-window --title "Assetto Corsa Realistic 2 Rain" -- bash @HOME@/vr/play-ac-vr.sh tv2-rain-90hz
+Icon=steam_icon_244210
+Terminal=false
+Categories=Game;

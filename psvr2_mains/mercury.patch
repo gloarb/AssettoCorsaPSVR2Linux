@@ -1,0 +1,68 @@
+diff --git a/src/xrt/tracking/hand/mercury/hg_model.cpp b/src/xrt/tracking/hand/mercury/hg_model.cpp
+index f4f0667..b10ce52 100644
+--- a/src/xrt/tracking/hand/mercury/hg_model.cpp
++++ b/src/xrt/tracking/hand/mercury/hg_model.cpp
+@@ -361,6 +361,7 @@ run_hand_detection_unsafe(hand_detection_run_info *info)
+ 		hand_region_of_interest &output = info->outputs[hand_idx];
+ 
+ 		output.found = hand_exists[hand_idx] > hgt->tuneable_values.min_detection_confidence.val;
++		if (getenv("PSVR2_DETDBG")) fprintf(stderr, "det view%d hand%d %.2f cx %.3f cy %.3f size %.3f\n", view->view, hand_idx, hand_exists[hand_idx], cx[hand_idx], cy[hand_idx], sizee[hand_idx]);
+ 
+ 		if (output.found) {
+ 			output.hand_detection_confidence = hand_exists[hand_idx];
+diff --git a/src/xrt/tracking/hand/mercury/hg_sync.cpp b/src/xrt/tracking/hand/mercury/hg_sync.cpp
+index 9efeba6..fedb124 100644
+--- a/src/xrt/tracking/hand/mercury/hg_sync.cpp
++++ b/src/xrt/tracking/hand/mercury/hg_sync.cpp
+@@ -371,6 +371,10 @@ hand_bounding_boxes_iou(const hand_region_of_interest &one, const hand_region_of
+ 	return boxIOU(this_box, other_box);
+ }
+ 
++// PSVR2: seeds = where to look for each hand when it holds the wheel, supplied by the calling program.
++// [view][hand] = {valid (>0), cx, cy (in [-1, 1]), size (fraction of the image)}
++extern "C" { float psvr2_graine[2][2][4] = {}; long psvr2_graines_utilisees = 0; }
++
+ void
+ dispatch_and_process_hand_detections(struct HandTracking *hgt)
+ {
+@@ -423,7 +427,24 @@ dispatch_and_process_hand_detections(struct HandTracking *hgt)
+ 		float confidence_sum = (infos[0].outputs[hand_idx].hand_detection_confidence +
+ 		                        infos[1].outputs[hand_idx].hand_detection_confidence) /
+ 		                       float(num_views);
+-		if (confidence_sum < 0.92) {
++		// PSVR2: adjustable threshold (PSVR2_CONF); in addition, both views must have found the hand
++		static const float psvr2_conf = getenv("PSVR2_CONF") ? atof(getenv("PSVR2_CONF")) : 0.92f;
++		// hand not found by the detector (backlight, hand closed on the rim): try the place where it is expected on the wheel;
++		// the keypoint estimation and the reprojection check then decide whether a hand is really there.
++		if ((confidence_sum < psvr2_conf || !infos[0].outputs[hand_idx].found || !infos[1].outputs[hand_idx].found) &&
++		    !hgt->last_frame_hand_detected[hand_idx] && psvr2_graine[0][hand_idx][0] > 0 && psvr2_graine[1][hand_idx][0] > 0) {
++			for (int v = 0; v < 2; v++) {
++				const float *g = psvr2_graine[v][hand_idx];
++				float W = (float)hgt->views[v].run_model_on_this.cols;
++				infos[v].outputs[hand_idx].found = true;
++				infos[v].outputs[hand_idx].hand_detection_confidence = 1.0f;
++				infos[v].outputs[hand_idx].center_px = {(g[1] + 1.0f) * 0.5f * W, (g[2] + 1.0f) * 0.5f * W};
++				infos[v].outputs[hand_idx].size_px = g[3] * 2.0f * W;
++			}
++			confidence_sum = 1.0f;
++			psvr2_graines_utilisees++;
++		}
++		if (confidence_sum < psvr2_conf || !infos[0].outputs[hand_idx].found || !infos[1].outputs[hand_idx].found) {
+ 			continue;
+ 		}
+ 
+@@ -1209,12 +1230,12 @@ t_hand_tracking_sync_mercury_create(struct t_stereo_camera_calibration *calib,
+ 	hgt->tuneable_values.mpiou_double_detection.max = 1.0f;
+ 	hgt->tuneable_values.mpiou_double_detection.min = 0.0f;
+ 	hgt->tuneable_values.mpiou_double_detection.step = 0.01f;
+-	hgt->tuneable_values.mpiou_double_detection.val = 0.4f;
++	hgt->tuneable_values.mpiou_double_detection.val = getenv("PSVR2_IOU2") ? atof(getenv("PSVR2_IOU2")) : 0.6f;
+ 
+ 	hgt->tuneable_values.mpiou_single_detection.max = 1.0f;
+ 	hgt->tuneable_values.mpiou_single_detection.min = 0.0f;
+ 	hgt->tuneable_values.mpiou_single_detection.step = 0.01f;
+-	hgt->tuneable_values.mpiou_single_detection.val = 0.2f;
++	hgt->tuneable_values.mpiou_single_detection.val = getenv("PSVR2_IOU1") ? atof(getenv("PSVR2_IOU1")) : 0.5f; // PSVR2: hands close together on the wheel
+ 
+ 	hgt->tuneable_values.max_reprojection_error.max = 600.0f;
+ 	hgt->tuneable_values.max_reprojection_error.min = 0.0f;

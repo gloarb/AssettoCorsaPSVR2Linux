@@ -1,0 +1,9 @@
+[Unit]
+Description=Give focus to the Assetto Corsa game window (otherwise the wheel is ignored)
+After=graphical-session.target
+[Service]
+ExecStart=/usr/bin/python3 %h/vr/ac_focus.py
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=graphical-session.target
